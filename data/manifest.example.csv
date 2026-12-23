@@ -1,0 +1,3 @@
+insurer,product_name,uin,filed_on,source_url,local_path
+Example Insurer A,Optima Secure,IRDAIHLIP0000000000,2024-01-15,https://example.com/policy-a.pdf,data/raw/insurer_a_policy.pdf
+Example Insurer B,Health Shield,IRDAIHLIP1111111111,2023-07-01,https://example.com/policy-b.pdf,data/raw/insurer_b_policy.pdf

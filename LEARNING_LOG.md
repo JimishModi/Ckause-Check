@@ -1,0 +1,185 @@
+# ClauseCheck Learning Log
+
+Every major bug, root cause, fix, and measured metric from building ClauseCheck.
+*(Follows the Report Appendix template.)*
+
+---
+
+## Entry 01: Setup, Docker engine, and retired Groq model (2026-12-23)
+**What I changed:** Installed Python 3.12 `.venv`, booted `pgvector/pgvector:pg17` (PostgreSQL 17.12 + pgvector 1.0.0) via Docker Compose, initialized Git, and updated `GROQ_MODEL` in `.env`, `.env.example`, and `src/config.py`.
+**Why:** Ensure reproducible local environment, pgvector 0.8+/1.0 features (`halfvec`, iterative scans), and a working pinned LLM model ID.
+**Concept, in my own words:** Named Docker volumes keep Postgres data alive across container restarts. Pinning both the embedding model and LLM model prevents silent drift in eval scores or stale cache hits.
+**Data size:** 0 rows (schema only — 9 tables created via `migrations/001_init.sql`).
+**Metric before -> after:** n/a (setup)
+**p95 latency before -> after:** n/a
+**What broke and how I fixed it:**
+- *Bug 1:* `docker compose up -d` failed with `open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified`. Root cause: Docker Desktop wasn't running yet. Fixed by starting `Docker Desktop.exe` and waiting for the engine.
+- *Bug 2:* Only Python `3.13` was installed (`py -0p`). Fixed by installing Python `3.12` and creating `.venv`.
+- *Bug 3:* `python -m src.db migrate\` failed because of a stray trailing backslash. Re-ran without `\`.
+- *Bug 4:* Configured `llama-3.3-70b-versatile` returned `available=False` on this Groq account. Queried `client.models.list()` and pinned live `openai/gpt-oss-120b`; verified JSON mode returns `{"ok":true}`.
+**Revision question:** Why should `GROQ_MODEL` and `PROMPT_VERSION` both be hashed into `answer_cache.cache_key`?
+
+---
+
+## Entry 02: Sourcing 5 real Policy Wordings & idempotent manifest loader (2026-12-23)
+**What I changed:** Downloaded 5 text-selectable Policy Wording PDFs across 3 insurers (HDFC ERGO, The New India Assurance, Star Health — 184 pages total) into `data/raw/` (gitignored), recorded real resolved URLs & verified UINs in `data/manifest.csv`, and implemented streaming SHA-256 + idempotent upserts in `src/manifest.py`.
+**Why:** Start with real, messy multi-insurer policy wordings before writing parser rules or automating downloads.
+**Concept, in my own words:** `file_sha256 UNIQUE` is the real deduplication key for PDFs (UINs stay non-unique and indexed until checked across more filings). Using `ON CONFLICT ... DO UPDATE ... RETURNING id` returns existing IDs in one round-trip for `insurers`/`policies`, while `ON CONFLICT (file_sha256) DO NOTHING` lets `policy_versions` distinguish newly added vs duplicate rows.
+**Data size:** 5 policy versions (`version_id` 1–5), 184 pages.
+**Metric before -> after:** Run 1 `inserted=5, skipped=0` -> Run 2 `inserted=0, skipped=5`.
+**p95 latency before -> after:** n/a
+**What broke and how I fixed it:**
+- *Bug 1:* `irdai.gov.in` and `policyholder.gov.in` homepages don't expose individual retail Policy Wordings directly, and insurer marketing menus bury download links. Fixed by locating direct PDF URLs from insurers' mandated public wording disclosures.
+- *Bug 2:* ICICI Lombard returned `HTTP 403 Forbidden` to scripted download. Swapped in The New India Assurance so we still have 3 distinct insurers.
+- *Bug 3:* Initial downloads accidentally included a marketing brochure (`my:health Suraksha`) and a short CIS (`Senior Citizens Red Carpet`). Inspected file names/sizes/page counts and removed both extras so all 5 files are genuine full Policy Wordings.
+**Revision question:** Why stream PDFs in 64 KiB chunks into `hashlib.sha256()` instead of calling `path.read_bytes()`?
+
+---
+
+## Entry 03: Slow table extraction in PyMuPDF (`find_tables`) (2026-12-23)
+**What I changed:** Changed `page.find_tables()` to `page.find_tables(strategy="lines_strict")` in `src/parser.py`.
+**Why:** Default table detection stalled >60s inside `newindia_topup_mediclaim.pdf` / multi-page Star Health PDFs.
+**Concept, in my own words:** `lines_strict` only extracts explicitly bordered grid tables using exact PDF ruling lines, skipping expensive heuristic text-grid inference on decorative vector graphics.
+**Data size:** 5 PDFs (184 pages).
+**Metric before -> after:** Table extraction + parse time: stalled >90s (cancelled) -> **~47s total** across all 184 pages (HDFC 7.97s, New India 6.75s, Star Arogya 7.16s, Star Comp 14.31s, Star Assure 10.90s).
+**p95 latency before -> after:** n/a (offline ingestion).
+**What broke and how I fixed it:**
+- *Bug:* `python -m src.parser preview` hung past 90s during `find_tables()`. Wrote a per-page timing script (`bench_tables.py`) to isolate the bottleneck and switched to `strategy="lines_strict"`.
+**Revision question:** Why exclude detected table bounding boxes from regular body-text extraction?
+
+---
+
+## Entry 04: Repeating headers/footers vs short Roman-numeral bullets (2026-12-23)
+**What I changed:** Implemented automatic header/footer removal in `src/parser.py` requiring both `>= 40%` page frequency **and** `len(line) >= 12`.
+**Why:** HDFC ERGO repeats company address/CIN/UIN on every page; blindly stripping any line appearing on `>= 40%` of pages would have deleted Star Health's `i.`, `ii.`, `iii.` bullet markers.
+**Concept, in my own words:** Data inspection before writing rules catches false positives. Repeated legal boilerplate is long; list markers are short.
+**Data size:** 184 pages across 3 insurers.
+**Metric before -> after:** Zero repeated address/CIN/UIN headers in chunks while preserving sub-clause markers.
+**p95 latency before -> after:** n/a
+**What broke and how I fixed it:**
+- *Bug found during layout survey:* `('ii.', 12)`, `('i.', 12)`, `('iii.', 10)` showed up in top repeated lines on Star Health PDFs. Adding `len(ln.strip()) >= 12` eliminated the risk immediately.
+**Revision question:** What would break in retrieval/quoting if repeating company addresses stayed inside every chunk?
+
+---
+
+## Entry 05: Two-column PDF scrambling & IRDAI `Excl01–03` tagging (2026-12-23)
+**What I changed:** Added center-gutter 2-column zone detection `(zone, y)` in `src/parser.py` and separated IRDAI `Excl01–03` (`waiting_period`) from `Excl04+` (`exclusion`) in `_classify_section()`.
+**Why:** Auditing real ingested chunks (`topic_map.py`) showed all 3 Star Health PDFs had scrambled sentences across columns, and HDFC `2.5 Cosmetic Surgery (Code- Excl08)` / `2.15 Maternity (Code- Excl18)` were mis-tagged.
+**Concept, in my own words:** PDFs store characters by `(x, y)` coordinates, not logical reading order. Sorting strictly by `y` interleaves left and right columns line-by-line. Partitioning lines into `(top full-width, left column, right column, bottom full-width)` restores human reading order.
+**Data size:** 5 PDFs -> 637 clean chunks + 60 `clause_links` (after re-ingest).
+**Metric before -> after:** Star Health text: scrambled/unreadable -> coherent verbatim clauses. HDFC `Excl08` & `Excl18`: `waiting_period`/`benefit` -> `exclusion`.
+**p95 latency before -> after:** n/a
+**What broke and how I fixed it:**
+- *Bug 1:* Multi-column interleaving on Star Health (`v3`, `v4`, `v5`). Fixed with center-gutter `(zone, y)` sorting.
+- *Bug 2:* Substring check matched `excl0` / exclusion-section headings wrongly. Fixed with regex separating `Excl01–03` (waiting periods) from `Excl04+` (exclusions).
+- *Also note:* Token counting via `AutoTokenizer.encode(..., truncation=False)` emits a benign `> 512` warning when measuring oversized clauses *before* splitting them under 440 tokens.
+**Revision question:** Why keep `chunks.text` verbatim and put `heading_path + "\n" + text` in `embed_text`?
+
+---
+
+## Entry 06: Postgres `SELECT DISTINCT` + `ORDER BY CASE` error (2026-12-23)
+**What I changed:** Rewrote `expand_linked_clauses()` in `src/links.py` to use `SELECT DISTINCT ON (c.id) ... rel_rank` inside a subquery ordered by `rel_rank, id`.
+**Why:** First end-to-end CLI test with `--expand-links` crashed in Postgres.
+**Concept, in my own words:** In SQL, `SELECT DISTINCT` deduplicates the projected output rows, so Postgres forbids ordering by an expression that isn't part of the `SELECT` list. Computing `rel_rank` inside `DISTINCT ON (c.id)` solves both deduplication and priority sorting cleanly.
+**Data size:** 637 chunks, 60 `clause_links`.
+**Metric before -> after:** Crash (`InvalidColumnReference`) -> clean link expansion in **5.47 ms**.
+**p95 latency before -> after:** n/a
+**What broke and how I fixed it:**
+- *Bug:* `psycopg.errors.InvalidColumnReference: for SELECT DISTINCT, ORDER BY expressions must appear in select list`. Wrapped in subquery with explicit `rel_rank`.
+**Revision question:** Why order linked clauses `excludes -> waiting_period_for -> modifies -> defines`?
+
+---
+
+## Entry 07: `websearch_to_tsquery` killing FTS recall (`0.1143 -> 0.8857`) (2026-12-23)
+**What I changed:** Replaced `websearch_to_tsquery('english', question)` with stopword-filtered OR `to_tsquery('english', 't1 | t2 | ...')` + `ts_rank_cd(tsv, q, 32)` in `src/retriever.py`, then ran the full dev ablation across all modes.
+**Why:** Baseline `fts_v1` scored an abysmal `recall@5 = 0.1143` because Postgres ANDs every non-stopword in natural-language questions (one word like `"bought"` or `"2022"` eliminates every clause).
+**Concept, in my own words:** Keyword search over natural-language questions needs OR-matching + ranking so rare exact terms (`Excl01`, `5,000`, `air ambulance`) boost relevance without zeroing out recall on extra conversational words. Combining FTS + vector via Reciprocal Rank Fusion (`1 / (60 + rank)`) merges incompatible score scales cleanly, and a cross-encoder reranks only the top 25 candidates to sharpen rank #1.
+**Data size:** 637 real chunks, 40-question dev set (`eval/questions_dev.jsonl`).
+**Metric before -> after (dev, top-5):**
+- `fts_v1` (AND) `R@5 = 0.1143, MRR = 0.1143` -> `fts_v2` (OR) **`R@5 = 0.8857, MRR = 0.6057`** (+77.1 pts!)
+- `vector_v1` `R@5 = 0.9143, MRR = 0.8119` -> `hybrid_v2` **`R@5 = 0.9714, MRR = 0.8286`** (+5.7 pts R@5, rescued `d34` & `d38`!)
+- `hybrid_v2` `MRR = 0.8286` -> `hybrid_rerank_v2` **`R@5 = 0.9714, MRR = 0.8548`** (+2.6 pts MRR!)
+- `hr_links_v2` (with link expansion) **`R@5 = 0.9714, MRR = 0.8548`**
+**p95 latency before -> after (DB retrieval stage):** `vector_v1`: 9.48 ms | `fts_v2`: 5.19 ms | `hybrid_v2`: 13.70 ms | `hybrid_rerank_v2`: 15.74 ms | `hr_links_v2`: 18.99 ms.
+**What broke and how I fixed it:**
+- *Bug:* `websearch_to_tsquery` defaulted to AND across full sentences, making `hybrid_v1` identical to `vector_v1`. Fixed with `_to_or_tsquery()`.
+- *Live QA check:* `version_id=1` with dates `2025-01-01` -> `2026-06-01` correctly returned `NOT_COVERED` (17m < 36m waiting period) with a `VERIFIED` verbatim quote from `chunk=803 clause=1.1 p9`.
+**Revision question:** Why is a cross-encoder run only on the top 25 hybrid candidates instead of all chunks?
+
+---
+
+## Entry 08: Phase 2 worker queue kill test & 10k/100k scale benchmarks (2026-12-23)
+**What I changed:** Built `src/worker.py` (`FOR UPDATE SKIP LOCKED`, 120s lease, max 3 attempts -> `'failed'`, immediate commit before parsing) and `src/bench.py` (synthetic filler under `is_synthetic=TRUE` dummy version, bulk `COPY`, HNSW & `halfvec` build/query benchmark).
+**Why:** Prove crash safety (0 duplicate rows) and measure real Postgres + pgvector scaling tradeoffs.
+**Concept, in my own words:** Never hold a DB row lock while doing slow PDF parsing; claim with `SKIP LOCKED`, stamp `locked_at`, and commit immediately. On HNSW, `ef_construction` and `ef_search` trade build/query time for recall; `halfvec` cuts vector storage roughly in half.
+**Data size:** 161 chunks (kill test) | 10,637 chunks (10k test) | 100,637 chunks (100k test — *updating after run finishes*).
+**Metric before -> after:**
+- Worker crash + recovery: `before=161, after=161` -> **0 duplicate rows** (`state=done, attempts=2`).
+- Retry exhaustion: missing PDF hit `state=failed` at `attempts=3`.
+- 10k bulk `COPY`: **4.0s (2,479 rows/s)**; HNSW (`m=16, ef_construction=64`): built in **6.1s (`21 MB`)**; `EXACT 45.17/69.72 ms` -> `HNSW (ef_search=64) 2.07/6.18 ms`, `ANN recall@10 = 0.7920` (below 95% target — tuned next!).
+- *100k `vector(384)` vs `halfvec(384)` results documented in Entry 09 below.*
+**What broke and how I fixed it:**
+- *Finding:* Default `ef_construction=64, ef_search=64` on 10k perturbed vectors only hit `0.7920` recall@10 (ef=100 -> `0.7880`, ef=200 -> `0.8680`) — tuning `ef_construction` and `ef_search` reveals the real speed-vs-recall curve.
+**Revision question:** Why does `EXPLAIN ANALYZE` on a single-policy query (`WHERE version_id = 1`) not benefit much from a global HNSW index?
+
+---
+
+## Entry 09: Docker `/dev/shm` DiskFull on HNSW build, 100k `halfvec` wins & near-copy trap (2026-12-23)
+**What I changed:** Added `shm_size: 1gb` to `docker-compose.yml`, set `max_parallel_maintenance_workers = 0` + `maintenance_work_mem = '512MB'` in `src/bench.py`, and ran the full 100k `vector(384)` vs `halfvec(384)` benchmark + `EXPLAIN ANALYZE` + `pg_dump`/`pg_restore` drill.
+**Why:** Scale-test PostgreSQL + pgvector 1.0.0 honestly, verify backup/restore works, and catch container memory traps before production.
+**Concept, in my own words:** Parallel index builds in Postgres allocate shared memory segments in `/dev/shm`, which defaults to only 64 MB inside Docker. `halfvec(384)` stores 16-bit floats instead of 32-bit floats, cutting HNSW index size by ~43% and keeping the graph hotter in CPU cache.
+**Data size:** 100,637 chunks (`table+indexes = 435 MB`), cleaned back to 637 real chunks afterwards.
+**Metric before -> after:**
+- Bulk `COPY` (100k rows): **41.7s (2,156 rows/s)** with HNSW index dropped beforehand.
+- `vector(384)` HNSW (`m=16, ef_construction=128`): build **126.7s**, size **196 MB**, `EXACT 204–219 ms p50` -> `HNSW 8.02/15.91 ms (ef=64)`, `12.95/25.39 ms (ef=250)`.
+- `halfvec(384)` HNSW (`m=16, ef_construction=128`): build **121.0s**, size **112 MB (-42.9%!)**, `5.57/10.42 ms (ef=64)`, `7.72/10.91 ms (ef=250)` — **smaller AND faster**.
+- Filtered single-policy query (`WHERE version_id = 1` out of 100,637 rows): `Index Scan using idx_chunks_version_id` -> `top-N heapsort (25 kB)` -> **0.696 ms exact recall**!
+- `pg_dump` + `pg_restore` drill into scratch DB: exact match restored (`policy_versions=5, chunks=637, clause_links=60, embedded=637`).
+**p95 latency before -> after:** Global 100k exact `252–260 ms` -> `halfvec` HNSW **`9.78–10.91 ms`** (~25× faster!); single-policy filtered exact **`0.696 ms`**.
+**What broke and how I fixed it:**
+- *Bug 1:* `psycopg.errors.DiskFull: could not resize shared memory segment ... to 1070632768 bytes: No space left on device`. Root cause: Docker default `/dev/shm` is 64 MB while `maintenance_work_mem = '1GB'` triggered parallel shared-memory allocation. Fixed permanently with `shm_size: 1gb` in `docker-compose.yml` and safely in `src/bench.py` via `max_parallel_maintenance_workers = 0` + `512MB`.
+- *Diagnostic discovery:* Synthetic 100k `ANN recall@10` stayed around `0.42–0.53` even at `ef_search=250`. Why? Perturbing only **200 real seed vectors** into 100,000 rows created **~500 near-copies per cluster**, causing extreme top-10 tie-breaking — confirming the report's warning (p.2) that perturbed filler *cannot* measure real recall at scale.
+**Revision question:** Why is a global `halfvec` HNSW index smaller *and* often faster than a full `vector(384)` HNSW index at 100k rows?
+
+---
+
+## Entry 10: First end-to-end `--with-llm` dev eval & error analysis (2026-12-23)
+**What I changed:** Added HTTP `429` exponential backoff in `src/rag.py`, ran `python -m src.eval --split dev --mode hybrid_rerank --expand-links --with-llm --tag hr_links_llm_v1` across all 40 dev questions, and audited every mismatch.
+**Why:** Measure real end-to-end accuracy (verdict, abstention, verbatim citations) — not just retrieval recall.
+**Concept, in my own words:** High `recall@5` is necessary but not sufficient. Error analysis reveals whether misses come from retrieval (`d06`), schema/label mismatch (definition questions forced into `covered`/`cant_tell`), or LLM overconfidence (`d39`).
+**Data size:** 637 real chunks, 40 dev questions (`eval/questions_dev.jsonl`), saved to `eval/results/dev_hr_links_llm_v1.json`.
+**Metric before -> after:**
+- `recall@5`: **97.14%** (target >= 85%)
+- `MRR`: **0.8548**
+- `verdict_accuracy`: **75.00%** (target >= 75%)
+- `abstention_accuracy`: **71.43%** (target >= 80%)
+- `citation_check_rate`: **85.00%** (verbatim quote check)
+- Category wins: **6/6** exclusion traps, **4/4** dated waiting-period questions, **5/5** pure unanswerable questions!
+**p95 latency before -> after (DB retrieval stage):** **24.67 / 39.03 ms** (target < 300 ms).
+**What broke and how I fixed it (next iteration notes):**
+- *Schema/label discovery:* 6 of the 10 verdict "misses" (`d07, d08, d12, d15, d16, d24`) were **definition** questions labeled `covered`, where the cautious LLM answered `cant_tell` because a definition isn't a coverage verdict. Fix for next pass: add an `informational` verdict class.
+- *True misses (4):* `d06` (paraphrase missed retrieval -> guessed `covered`), `d28`/`d35` (answered `covered` when clinical/sub-limit facts were missing), `d39` (hernia without start date -> answered `not_covered` instead of `cant_tell`).
+- *Citation check:* 6/40 quotes had minor punctuation/spacing drift (e.g., joined words from PDF line wraps like `36months`). Tighten prompt rule + consider checking whitespace-stripped match separately.
+- *429 backoff:* Groq free tier throttled burst calls during the 40-question sweep; exponential backoff kept the run 100% green (`11m41s` wall-clock).
+**Revision question:** Why should definition questions NOT share the same verdict label space as `covered` / `not_covered` / `cant_tell`?
+
+---
+
+## Entry 11: Final single-shot holdout evaluation (20 fresh questions) (2026-12-23)
+**What I changed:** Added `eval/questions_holdout.jsonl` covering 20 fresh, non-overlapping clauses across all 5 policies (professional vs recreational `Excl09`, `Excl12` alcoholism, `Excl16` unproven treatments, domiciliary/OPD, free-look renewal/portability traps, Star Comprehensive OPD Markdown table limits, AYUSH, and missing-fact/unanswerable traps) and scored **once** with no further tuning.
+**Why:** Honest generalization check against the report's targets on unseen clauses.
+**Concept, in my own words:** Never tune on the holdout set; if you change prompts/chunking after reading holdout failures, that set becomes dev and you need a new unseen set. With 20 questions (5% per question), scores are indicative.
+**Data size:** 637 real chunks, 20 holdout questions (`eval/results/holdout_final_holdout.json`).
+**Metric before -> after (holdout vs report targets):**
+- `recall@5`: **88.24%** (target >= 85%)
+- `MRR`: **0.8137**
+- `verdict_accuracy`: **80.00%** — 16/20 (target >= 75%)
+- `abstention_accuracy`: **100.00%** — 6/6 (target >= 80%)
+- `citation_check_rate`: **75.00%** — 15/20
+**p95 latency:** DB retrieval `52.40 / 107.76 ms` (target < 300 ms).
+**What broke (recorded honestly — NOT tuned on holdout):**
+- `h02` (`R@5 = 0.00`): paraphrase *"inpatient rehab due to alcohol addiction"* missed the terse `Excl12` heading chunk — LLM safely abstained `cant_tell`.
+- `h03`, `h07` (`R@5 = 1.00, MRR = 1.00`): retrieved the exact exclusion clause at rank #1, yet LLM still answered `covered` (classic heading/context polarity failure — e.g. `heading_path` should be passed even more clearly, or prompt should flag exclusion headings explicitly).
+- `h15` (`R@5 = 1.00, MRR = 1.00`): Star Comprehensive OPD table lookup — LLM mis-answered `not_covered` for Rs. 2,000 vs Rs. 2,100 cap (numeric comparison in tables should be checked in code or double-checked by a stronger prompt).
+- `citation_check_rate` (75%): 5/20 quotes had minor PDF spacing/word-wrap differences.
+**Revision question:** Why did `h03` and `h07` fail *even though* retrieval placed the exact exclusion clause at rank #1?

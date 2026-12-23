@@ -1,0 +1,1 @@
+{"id": "h01", "version_id": 1, "category": "paraphrase", "question": "WRITE YOUR OWN HELD-OUT QUESTION (do not tune on this file)", "facts": null, "expected_verdict": "covered", "needed_terms": [{"all": ["term1"]}]}

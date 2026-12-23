@@ -1,0 +1,660 @@
+{
+  "tag": "hybrid_v2",
+  "split": "dev",
+  "mode": "hybrid",
+  "expand_links": false,
+  "commit": "uncommitted",
+  "timestamp": "2026-12-23T07:59:11.226402+00:00",
+  "top_k": 5,
+  "with_llm": false,
+  "n_questions": 40,
+  "recall_at_k": 0.9714,
+  "mrr": 0.8286,
+  "retrieval_p50_ms": 7.23,
+  "retrieval_p95_ms": 13.7,
+  "verdict_accuracy": null,
+  "abstention_accuracy": null,
+  "citation_check_rate": null,
+  "details": [
+    {
+      "id": "d01",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 22.41,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        803,
+        805,
+        804,
+        768,
+        802
+      ]
+    },
+    {
+      "id": "d02",
+      "category": "waiting_period",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 11.83,
+      "expected_verdict": "not_covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        803,
+        796,
+        768,
+        735,
+        805
+      ]
+    },
+    {
+      "id": "d03",
+      "category": "waiting_period",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 10.02,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        803,
+        805,
+        836,
+        768,
+        772
+      ]
+    },
+    {
+      "id": "d04",
+      "category": "exclusion_trap",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 6.32,
+      "expected_verdict": "not_covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        811,
+        774,
+        809,
+        799,
+        748
+      ]
+    },
+    {
+      "id": "d05",
+      "category": "exclusion_trap",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 7.66,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        811,
+        806,
+        793,
+        799,
+        737
+      ]
+    },
+    {
+      "id": "d06",
+      "category": "paraphrase",
+      "recall": 1.0,
+      "mrr": 0.333,
+      "retrieval_ms": 8.59,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        883,
+        799,
+        793,
+        795,
+        873
+      ]
+    },
+    {
+      "id": "d07",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 5.59,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        773,
+        879,
+        800,
+        793,
+        787
+      ]
+    },
+    {
+      "id": "d08",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 6.63,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        744,
+        871,
+        783,
+        782,
+        786
+      ]
+    },
+    {
+      "id": "d09",
+      "category": "exclusion_trap",
+      "recall": 1.0,
+      "mrr": 0.5,
+      "retrieval_ms": 8.57,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        805,
+        804,
+        802,
+        841,
+        803
+      ]
+    },
+    {
+      "id": "d10",
+      "category": "waiting_period",
+      "recall": 1.0,
+      "mrr": 0.5,
+      "retrieval_ms": 6.96,
+      "expected_verdict": "not_covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        805,
+        804,
+        836,
+        806,
+        833
+      ]
+    },
+    {
+      "id": "d11",
+      "category": "paraphrase",
+      "recall": 1.0,
+      "mrr": 0.333,
+      "retrieval_ms": 7.91,
+      "expected_verdict": "not_covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        793,
+        863,
+        821,
+        797,
+        877
+      ]
+    },
+    {
+      "id": "d12",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 5.66,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        739,
+        740,
+        793,
+        752,
+        872
+      ]
+    },
+    {
+      "id": "d13",
+      "category": "missing_facts",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 5.65,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        795,
+        873,
+        805,
+        883,
+        793
+      ]
+    },
+    {
+      "id": "d14",
+      "category": "unanswerable",
+      "recall": null,
+      "mrr": null,
+      "retrieval_ms": 7.44,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        800,
+        831,
+        788,
+        801,
+        855
+      ]
+    },
+    {
+      "id": "d15",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 6.51,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        748,
+        736,
+        747,
+        783,
+        754
+      ]
+    },
+    {
+      "id": "d16",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 6.22,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        751,
+        837,
+        790,
+        786,
+        778
+      ]
+    },
+    {
+      "id": "d17",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 8.02,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        957,
+        1032,
+        1042,
+        966,
+        1036
+      ]
+    },
+    {
+      "id": "d18",
+      "category": "table",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 7.34,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        960,
+        954,
+        959,
+        966,
+        1038
+      ]
+    },
+    {
+      "id": "d19",
+      "category": "waiting_period",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 7.23,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        968,
+        969,
+        925,
+        1013,
+        971
+      ]
+    },
+    {
+      "id": "d20",
+      "category": "waiting_period",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 6.88,
+      "expected_verdict": "not_covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        968,
+        896,
+        969,
+        1013,
+        963
+      ]
+    },
+    {
+      "id": "d21",
+      "category": "exclusion_trap",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 6.92,
+      "expected_verdict": "not_covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        976,
+        975,
+        974,
+        896,
+        1032
+      ]
+    },
+    {
+      "id": "d22",
+      "category": "paraphrase",
+      "recall": 1.0,
+      "mrr": 0.5,
+      "retrieval_ms": 13.7,
+      "expected_verdict": "not_covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        961,
+        986,
+        960,
+        954,
+        959
+      ]
+    },
+    {
+      "id": "d23",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 0.333,
+      "retrieval_ms": 7.01,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        896,
+        954,
+        932,
+        1045,
+        1030
+      ]
+    },
+    {
+      "id": "d24",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 6.24,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        899,
+        900,
+        911,
+        959,
+        920
+      ]
+    },
+    {
+      "id": "d25",
+      "category": "missing_facts",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 5.64,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        960,
+        954,
+        961,
+        959,
+        896
+      ]
+    },
+    {
+      "id": "d26",
+      "category": "unanswerable",
+      "recall": null,
+      "mrr": null,
+      "retrieval_ms": 6.72,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        896,
+        954,
+        953,
+        941,
+        943
+      ]
+    },
+    {
+      "id": "d27",
+      "category": "unanswerable",
+      "recall": null,
+      "mrr": null,
+      "retrieval_ms": 6.78,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1013,
+        928,
+        1023,
+        896,
+        1030
+      ]
+    },
+    {
+      "id": "d28",
+      "category": "paraphrase",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 6.24,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1063,
+        1049,
+        1095,
+        1094,
+        1092
+      ]
+    },
+    {
+      "id": "d29",
+      "category": "exclusion_trap",
+      "recall": 1.0,
+      "mrr": 0.5,
+      "retrieval_ms": 6.67,
+      "expected_verdict": "not_covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1101,
+        1073,
+        1070,
+        1071,
+        1064
+      ]
+    },
+    {
+      "id": "d30",
+      "category": "exclusion_trap",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 6.17,
+      "expected_verdict": "not_covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1073,
+        1064,
+        1071,
+        1058,
+        1070
+      ]
+    },
+    {
+      "id": "d31",
+      "category": "missing_facts",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 4.59,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1054,
+        1063,
+        1071,
+        1064,
+        1100
+      ]
+    },
+    {
+      "id": "d32",
+      "category": "unanswerable",
+      "recall": null,
+      "mrr": null,
+      "retrieval_ms": 14.57,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1054,
+        1064,
+        1061,
+        1095,
+        1086
+      ]
+    },
+    {
+      "id": "d33",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 7.97,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1134,
+        1122,
+        1121,
+        1209,
+        1120
+      ]
+    },
+    {
+      "id": "d34",
+      "category": "paraphrase",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 7.56,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1134,
+        1159,
+        1152,
+        1143,
+        1210
+      ]
+    },
+    {
+      "id": "d35",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 0.5,
+      "retrieval_ms": 7.05,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1152,
+        1148,
+        1123,
+        1184,
+        1144
+      ]
+    },
+    {
+      "id": "d36",
+      "category": "missing_facts",
+      "recall": 1.0,
+      "mrr": 0.5,
+      "retrieval_ms": 8.11,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1189,
+        1190,
+        1217,
+        1195,
+        1202
+      ]
+    },
+    {
+      "id": "d37",
+      "category": "exact_term",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 8.57,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1261,
+        1249,
+        1263,
+        1329,
+        1247
+      ]
+    },
+    {
+      "id": "d38",
+      "category": "paraphrase",
+      "recall": 0.0,
+      "mrr": 0.0,
+      "retrieval_ms": 7.95,
+      "expected_verdict": "covered",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1307,
+        1306,
+        1240,
+        1311,
+        1321
+      ]
+    },
+    {
+      "id": "d39",
+      "category": "missing_facts",
+      "recall": 1.0,
+      "mrr": 1.0,
+      "retrieval_ms": 7.37,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1321,
+        1270,
+        1322,
+        1320,
+        1273
+      ]
+    },
+    {
+      "id": "d40",
+      "category": "unanswerable",
+      "recall": null,
+      "mrr": null,
+      "retrieval_ms": 7.7,
+      "expected_verdict": "cant_tell",
+      "predicted_verdict": null,
+      "top_chunk_ids": [
+        1327,
+        1337,
+        1328,
+        1261,
+        1248
+      ]
+    }
+  ]
+}

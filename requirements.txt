@@ -1,0 +1,17 @@
+# Database
+psycopg[binary]>=3.2,<4
+python-dotenv>=1.0,<2
+
+# PDF parsing (layout-aware text + blocks + tables)
+pymupdf>=1.24,<2
+
+# Token counting for 512-token limit checks + embeddings/reranker (Block 2+)
+transformers>=4.44,<5
+sentence-transformers>=3.1,<5
+
+# LLM client (Block 2+)
+groq>=0.11,<1
+
+# CLI / output formatting
+pydantic>=2.8,<3
+rich>=13.7,<15

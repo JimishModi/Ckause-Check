@@ -1,0 +1,24 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Secrets & local config
+.env
+
+# Raw policy PDFs — NEVER commit or republish
+data/raw/*.pdf
+data/manifest.csv
+data/backups/
+
+# Local ML model caches / artifacts
+.cache/
+*.dump
+*.sql.gz
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
