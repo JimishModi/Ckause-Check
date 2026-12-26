@@ -14,7 +14,8 @@ import sys
 
 from src.config import ROOT_DIR
 from src.db import get_conn
-from src.parser import parse_pdf_to_chunks
+from src.links import build_links_for_version
+from src.parser import ChunkDraft, parse_pdf_to_chunks
 
 
 def _url_to_local_path(source_url: str | None, uin: str | None) -> Path | None:
@@ -33,60 +34,96 @@ def _url_to_local_path(source_url: str | None, uin: str | None) -> Path | None:
     return None
 
 
-def ingest_version(conn, version_id: int, pdf_path: Path) -> tuple[str, int]:
-    """Parse one PDF and atomically replace its chunks inside a single DB transaction."""
-    drafts, is_scanned = parse_pdf_to_chunks(pdf_path)
+def replace_version_chunks(
+    conn,
+    version_id: int,
+    drafts: list[ChunkDraft],
+    *,
+    is_scanned: bool = False,
+) -> tuple[str, int]:
+    """Atomically replace chunks, rebuild clause_links, bump ingest_gen, and clear answer_cache.
 
-    with conn.cursor() as cur:
-        if is_scanned:
-            cur.execute(
-                "UPDATE policy_versions SET status = 'scanned_skipped' WHERE id = %s",
-                (version_id,),
-            )
-            conn.commit()
-            return "scanned_skipped", 0
-
-        if not drafts:
-            cur.execute(
-                "UPDATE policy_versions SET status = 'failed' WHERE id = %s",
-                (version_id,),
-            )
-            conn.commit()
-            return "failed", 0
-
-        # Idempotent replace: wipe any partial chunks from an earlier attempt.
-        cur.execute("DELETE FROM chunks WHERE version_id = %s", (version_id,))
-
-        with cur.copy(
-            """
-            COPY chunks (
-                version_id, clause_no, section_type, heading_path,
-                page_start, page_end, is_table, text, embed_text, text_hash
-            ) FROM STDIN
-            """
-        ) as copy:
-            for d in drafts:
-                copy.write_row(
-                    (
-                        version_id,
-                        d.clause_no,
-                        d.section_type,
-                        d.heading_path,
-                        d.page_start,
-                        d.page_end,
-                        d.is_table,
-                        d.text,
-                        d.embed_text,
-                        d.text_hash,
-                    )
+    Shared by CLI ingest and worker.py. Any failure (including link rebuild failure)
+    rolls back the entire transaction so old chunks, links, cache, and status remain.
+    """
+    try:
+        with conn.cursor() as cur:
+            if is_scanned:
+                cur.execute(
+                    """
+                    UPDATE policy_versions
+                    SET status = 'scanned_skipped', ingest_gen = ingest_gen + 1
+                    WHERE id = %s
+                    """,
+                    (version_id,),
                 )
+                cur.execute("DELETE FROM answer_cache WHERE version_id = %s", (version_id,))
+                conn.commit()
+                return "scanned_skipped", 0
 
-        cur.execute(
-            "UPDATE policy_versions SET status = 'ready' WHERE id = %s",
-            (version_id,),
-        )
-    conn.commit()
-    return "ready", len(drafts)
+            if not drafts:
+                cur.execute(
+                    "UPDATE policy_versions SET status = 'failed' WHERE id = %s",
+                    (version_id,),
+                )
+                conn.commit()
+                return "failed", 0
+
+            # Acquire exclusive row lock on policy_versions first so concurrent cache
+            # writes checking `ingest_gen FOR SHARE` serialize and abort if stale.
+            cur.execute(
+                "UPDATE policy_versions SET ingest_gen = ingest_gen + 1 WHERE id = %s",
+                (version_id,),
+            )
+
+            # Idempotent replace: cascades old clause_links for this version.
+            cur.execute("DELETE FROM chunks WHERE version_id = %s", (version_id,))
+
+            with cur.copy(
+                """
+                COPY chunks (
+                    version_id, clause_no, section_type, heading_path,
+                    page_start, page_end, is_table, text, embed_text, text_hash
+                ) FROM STDIN
+                """
+            ) as copy:
+                for d in drafts:
+                    copy.write_row(
+                        (
+                            version_id,
+                            d.clause_no,
+                            d.section_type,
+                            d.heading_path,
+                            d.page_start,
+                            d.page_end,
+                            d.is_table,
+                            d.text,
+                            d.embed_text,
+                            d.text_hash,
+                        )
+                    )
+
+            # Rebuild clause_links inside the SAME transaction (no internal commit).
+            build_links_for_version(conn, version_id, commit=False)
+
+            # Invalidate this version's cached answers in the SAME transaction.
+            cur.execute("DELETE FROM answer_cache WHERE version_id = %s", (version_id,))
+
+            cur.execute(
+                "UPDATE policy_versions SET status = 'ready' WHERE id = %s",
+                (version_id,),
+            )
+        conn.commit()
+        return "ready", len(drafts)
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def ingest_version(conn, version_id: int, pdf_path: Path) -> tuple[str, int]:
+    """Parse one PDF (outside DB locks), then commit chunks + links + cache invalidation atomically."""
+    drafts, is_scanned = parse_pdf_to_chunks(pdf_path)
+    return replace_version_chunks(conn, version_id, drafts, is_scanned=is_scanned)
 
 
 def run_ingest(reparse: bool = False) -> None:

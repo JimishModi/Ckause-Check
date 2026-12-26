@@ -32,9 +32,12 @@ _MODEL: SentenceTransformer | None = None
 def get_model() -> SentenceTransformer:
     global _MODEL
     if _MODEL is None:
+        import torch
         from sentence_transformers import SentenceTransformer
 
-        print(f"Loading embedding model: {settings.embed_model} ...")
+        if settings.cpu_threads > 0:
+            torch.set_num_threads(settings.cpu_threads)
+        print(f"Loading embedding model: {settings.embed_model} (cpu_threads={settings.cpu_threads}) ...")
         _MODEL = SentenceTransformer(settings.embed_model)
         _MODEL.max_seq_length = 512
     return _MODEL

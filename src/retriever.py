@@ -45,8 +45,12 @@ def _to_or_tsquery(question: str) -> str:
 def get_reranker():
     global _RERANKER
     if _RERANKER is None:
+        import torch
         from sentence_transformers import CrossEncoder
-        print(f"Loading reranker model: {settings.rerank_model} ...")
+
+        if settings.cpu_threads > 0:
+            torch.set_num_threads(settings.cpu_threads)
+        print(f"Loading reranker model: {settings.rerank_model} (cpu_threads={settings.cpu_threads}) ...")
         _RERANKER = CrossEncoder(settings.rerank_model, max_length=512)
     return _RERANKER
 

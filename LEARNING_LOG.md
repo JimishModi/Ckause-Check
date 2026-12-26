@@ -261,7 +261,7 @@ Every major bug, root cause, fix, and measured metric from building ClauseCheck.
   - `h03` (`covered -> cant_tell`), `h10` (`not_covered -> cant_tell`), `h20` (`cant_tell -> covered`): **identical `top_chunk_ids` and identical empty `date_notes`** -> pure LLM nondeterminism at `temperature=0.0`.
   - `h15` (`not_covered -> covered`): `top_chunk_ids` changed because question wording was intentionally corrected.
 - `diag_run1` (`d01..d19` completed before TPD limit) vs `phase1_baseline`: **`3/19` verdict flips** at `temperature=0.0`:
-  - `d07` (`cant_tell -> covered`), `d12` (`covered -> cant_tell`), `d19` (`cant_tell -> covered`) — all 3 informational; **`0/11`** non-informational rows flipped in `d01..d19`.
+  - `d07` (`cant_tell -> covered`), `d12` (`covered -> cant_tell`), `d19` (`cant_tell -> covered`) — all 3 informational; **`0/10`** non-informational rows flipped in `d01..d19` (`9` informational rows: `d01, d07, d08, d12, d15, d16, d17, d18, d19`, leaving `10` non-informational).
   - `diag_run2` NOT run (blocked by Groq 200k TPD limit).
 - `phase1_baseline` citation failures (`9/60`): `d12, d27, d29, d31, d32, d37, h06, h12, h13` — `5/9` were `cant_tell` (`unanswerable`/`missing_facts`: `d27, d31, d32, h06, h12`), `4/9` were `covered`/`not_covered` (`d12, d29, d37, h13`). **Honest limit:** `dev_merged_phase1_baseline.json` stored only booleans, not quote text, so exact sub-classification (`formatting` / `altered_words` / `wrong_chunk_id` / `no_citation`) could not be reconstructed for those 9 rows. Full `citations` text is now persisted in `src/eval.py` for all future runs.
 **p95 latency (`d01..d19`, `n=19`, `BatteryStatus=2` AC plugged in, `1.41 GB` free RAM, `OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`):**
@@ -275,3 +275,28 @@ Every major bug, root cause, fix, and measured metric from building ClauseCheck.
 - Second `diag_run1` attempt aborted cleanly at `d20` on Groq free-tier **Tokens Per Day (TPD)** limit: `Limit 200000, Used 198108, Requested 2915` (`~2.9k` tokens/question, so 1 full 60-question run uses `~175k` tokens). Needs a quota reset (or smaller subset / approved second model) to finish both full 60-question repeat runs.
 - Note: `src/eval.py` now records `"git_dirty": bool` alongside `"commit"` and `"temperature"`.
 **Revision question:** Why did `rerank` stay flat at `~2.9–3.3s` with `OMP_NUM_THREADS=2` while `llm_api` jumped 10x from `d01..d04` to `d05..d19` despite `llm_wait=0`?
+
+---
+
+## Entry 15: Phase 2 items 1–2 — atomic clause_links rebuild, race-free cache invalidation, CPU_THREADS & eval --ids (2026-12-26)
+**What I changed:**
+- Corrected Entry 14 count: `d01..d19` has `9` informational rows (`d01, d07, d08, d12, d15, d16, d17, d18, d19`), leaving **`10`** non-informational rows (`0/10` flipped, not `0/11`).
+- Added `migrations/002_ingest_generation.sql` adding `ingest_gen BIGINT NOT NULL DEFAULT 1` to `policy_versions` and `answer_cache`.
+- Added `commit: bool = True` to `src/links.py:build_links_for_version()` and extracted shared `replace_version_chunks()` in `src/ingest.py` (used by both CLI `ingest.py` and `worker.py`). Re-ingestion now atomically bumps `ingest_gen` (exclusive row lock), replaces chunks, rebuilds `clause_links`, deletes `answer_cache` rows for that version only, and sets `status='ready'` — rolling back everything on any failure.
+- Added `get_ingest_gen()`, `read_answer_cache()`, and `write_answer_cache()` in `src/rag.py` using `FOR SHARE` row locking on `policy_versions` so a query started before re-ingestion cannot write stale chunk IDs after re-ingestion commits (and reads reject mismatched `ingest_gen`).
+- Added `CPU_THREADS=2` (`settings.cpu_threads`) in `src/config.py` and `.env.example`, applied lazily via `torch.set_num_threads(...)` in `src/embed.py` and `src/retriever.py`.
+- Added `--ids` option (cache forced off, `use_cache=False`) and Groq `token_usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`, `avg_total_per_q`) logging to `src/rag.py` and `src/eval.py`.
+- Made `pymupdf` lazy in `src/parser.py` so CI can run Postgres integration tests using only `requirements-dev.txt`.
+- Added `tests/test_ingest_tx.py` (5 real Postgres tests: success, forced rollback, sequential stale-cache race, concurrent `FOR SHARE` lock race, mismatched `ingest_gen` read) and added a `pgvector/pgvector:pg17` service container + migrate step to `.github/workflows/tests.yml`.
+**Why:** Guarantee atomic ingestion with no dangling/missing links or stale cached chunk IDs under concurrency, keep CI lean with real Postgres testing, document thread limits, and enable budget-safe `--ids` LLM evals under Groq's 200k TPD cap.
+**Concept, in my own words:** 
+**Data size:** Real policy versions 1–5 untouched (637 chunks); tests run on isolated temporary `is_synthetic=TRUE` rows cleaned up on teardown.
+**Metric before -> after:**
+- Automated test suite in fresh `requirements-dev.txt`-only venv: `16/16` unit tests -> **`21/21` tests passed in `4.13s`** (`16` unit + `5` real Postgres integration tests).
+- Migration `002_ingest_generation.sql` applied cleanly.
+- Zero Groq calls executed in this step (`0` tokens used).
+**p95 latency before -> after:** n/a (no LLM/retrieval eval change; `eval.py --ids` verified in retrieval-only `fts` mode with zero tokens).
+**What broke and how I fixed it:**
+- Caught before CI: `src/ingest.py` imported `src/parser.py`, which imported `pymupdf` at module top level (absent from `requirements-dev.txt`). Made `pymupdf` lazy inside `parse_pdf_to_chunks()` and `inspect_pdf()`.
+- Corrected Entry 14's non-informational denominator from `0/11` to `0/10`.
+**Revision question:** Why does `write_answer_cache()` lock `policy_versions` with `FOR SHARE` instead of only checking `ingest_gen` with a plain `SELECT`?

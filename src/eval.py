@@ -158,6 +158,17 @@ def _aggregate(rows: list[dict], *, with_llm: bool) -> dict:
         out["n_informational_excluded"] = sum(1 for r in rows if r.get("is_informational", False))
         out["abstention_accuracy"], out["abstention_count"] = _ratio(abst_hits, len(abst_rows))
         out["citation_check_rate"], out["citation_count"] = _ratio(cit_hits, len(cit_rows))
+        tok_rows = [r["token_usage"] for r in rows if r.get("token_usage")]
+        if tok_rows:
+            p_tok = sum(t.get("prompt_tokens", 0) for t in tok_rows)
+            c_tok = sum(t.get("completion_tokens", 0) for t in tok_rows)
+            t_tok = sum(t.get("total_tokens", 0) for t in tok_rows)
+            out["token_usage"] = {
+                "prompt_tokens": p_tok,
+                "completion_tokens": c_tok,
+                "total_tokens": t_tok,
+                "avg_total_per_q": round(t_tok / len(tok_rows), 1),
+            }
 
     return out
 
@@ -171,6 +182,7 @@ def run_eval(
     candidates_k: int = 25,
     expand_links: bool = False,
     with_llm: bool = False,
+    ids: list[str] | None = None,
 ) -> None:
     qpath = EVAL_DIR / f"questions_{split}.jsonl"
     if not qpath.exists():
@@ -182,6 +194,14 @@ def run_eval(
         for line in qpath.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+    if ids:
+        want = set(ids)
+        found = {q["id"] for q in questions}
+        missing = sorted(want - found)
+        if missing:
+            print(f"Unknown question ID(s) for split={split}: {missing}")
+            sys.exit(1)
+        questions = [q for q in questions if q["id"] in want]
     if not questions:
         print(f"No questions found in {qpath}")
         sys.exit(1)
@@ -213,6 +233,7 @@ def run_eval(
                     top_k=top_k,
                     candidates_k=candidates_k,
                     expand_links=expand_links,
+                    use_cache=False,
                 )
                 e2e_ms = round((time.perf_counter() - t_start) * 1000, 2)
                 ms = ans.ms_by_stage
@@ -220,6 +241,7 @@ def run_eval(
                 pred_verdict = ans.verdict
                 cit_ok = ans.citation_check_passed
                 cits_dump = [c.model_dump() for c in ans.citations]
+                tok_dump = ans.token_usage
             else:
                 t_start = time.perf_counter()
                 te = time.perf_counter()
@@ -242,6 +264,7 @@ def run_eval(
                 pred_verdict = None
                 cit_ok = None
                 cits_dump = None
+                tok_dump = None
 
             rec, rr = score_retrieval(chunks, q)
             row = {
@@ -254,6 +277,7 @@ def run_eval(
                 "db_retrieval_ms": round(db_ret_ms, 2),
                 "e2e_ms": e2e_ms,
                 "ms_by_stage": ms,
+                "token_usage": tok_dump,
                 "original_expected_verdict": orig_exp,
                 "expected_verdict": q.get("expected_verdict"),
                 "predicted_verdict": pred_verdict,
@@ -294,6 +318,8 @@ def run_eval(
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "top_k": top_k,
         "with_llm": with_llm,
+        "use_cache": False,
+        "selected_ids": ids,
         "latency_note": "db_retrieval = vector+fts+links only (excl. embed, rerank, llm); e2e = full wall-clock embed->llm",
         **overall,
         "subsets": subsets,
@@ -321,6 +347,12 @@ def run_eval(
             print(f"  verdict (corrected, excl. info={s['n_informational_excluded']}): {s['verdict_corrected']} ({s['verdict_corrected_count']})")
             print(f"  abstention accuracy:                {s['abstention_accuracy']} ({s['abstention_count']})")
             print(f"  citation check rate:                {s['citation_check_rate']} ({s['citation_count']})")
+            if s.get("token_usage"):
+                tu = s["token_usage"]
+                print(
+                    f"  tokens (total/prompt/compl/avg):    "
+                    f"{tu['total_tokens']}/{tu['prompt_tokens']}/{tu['completion_tokens']}/{tu['avg_total_per_q']}"
+                )
 
     print("\n" + "=" * 68)
     print(f"SUMMARY  split={split}  tag={tag}  mode={mode}  links={expand_links}  commit={summary['commit']}")
@@ -339,7 +371,9 @@ if __name__ == "__main__":
     p.add_argument("--candidates-k", type=int, default=25)
     p.add_argument("--expand-links", action="store_true")
     p.add_argument("--with-llm", action="store_true")
+    p.add_argument("--ids", default=None, help="Comma-separated question IDs to run (cache always off)")
     args = p.parse_args()
+    id_list = [x.strip() for x in args.ids.split(",") if x.strip()] if args.ids else None
     run_eval(
         args.split,
         args.tag,
@@ -348,4 +382,5 @@ if __name__ == "__main__":
         candidates_k=args.candidates_k,
         expand_links=args.expand_links,
         with_llm=args.with_llm,
+        ids=id_list,
     )

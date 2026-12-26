@@ -9,6 +9,25 @@ on:
 jobs:
   pytest:
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: clausecheck
+          POSTGRES_PASSWORD: clausecheck_dev
+          POSTGRES_DB: clausecheck
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U clausecheck -d clausecheck"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://clausecheck:clausecheck_dev@localhost:5432/clausecheck
+
     steps:
       - uses: actions/checkout@v4
 
@@ -23,5 +42,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Run unit tests (no LLM key or DB required)
+      - name: Run database migrations
+        run: python -m src.db migrate
+
+      - name: Run unit and Postgres integration tests (no LLM key required)
         run: python -m pytest -v

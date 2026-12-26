@@ -37,7 +37,11 @@ def _norm_code(s: str) -> str:
     return re.sub(r"\s+", "", s).lower()
 
 
-def build_links_for_version(conn, version_id: int) -> int:
+def build_links_for_version(conn, version_id: int, *, commit: bool = True) -> int:
+    """Rebuild clause_links for one version.
+
+    Pass commit=False when calling inside a larger atomic ingestion transaction.
+    """
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -120,7 +124,8 @@ def build_links_for_version(conn, version_id: int) -> int:
                 """,
                 list(edges),
             )
-    conn.commit()
+    if commit:
+        conn.commit()
     return len(edges)
 
 

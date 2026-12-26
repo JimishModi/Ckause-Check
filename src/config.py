@@ -20,6 +20,8 @@ class Settings:
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
     groq_model: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
     prompt_version: str = os.getenv("PROMPT_VERSION", "v1")
+    # Bounds PyTorch/OpenMP CPU threads (keeps RAM/contention low on 16 GB laptops).
+    cpu_threads: int = int(os.getenv("CPU_THREADS", "2"))
 
 
 settings = Settings()

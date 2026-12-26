@@ -67,6 +67,7 @@ class AnswerResult(BaseModel):
     cache_hit: bool = False
     cache_key: str | None = None
     ms_by_stage: dict[str, float] = Field(default_factory=dict)
+    token_usage: dict[str, int] = Field(default_factory=dict)
     retrieved_chunk_ids: list[int] = Field(default_factory=list)
 
 
@@ -173,7 +174,71 @@ def _format_context(chunks: list[RetrievedChunk]) -> str:
     return "\n\n---\n\n".join(blocks)
 
 
-def _call_groq(question: str, facts: dict | str | None, date_notes: str, chunks: list[RetrievedChunk]) -> tuple[dict, dict[str, float]]:
+def get_ingest_gen(conn, version_id: int) -> int | None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT ingest_gen FROM policy_versions WHERE id = %s", (version_id,))
+        row = cur.fetchone()
+    return int(row[0]) if row else None
+
+
+def read_answer_cache(conn, cache_key: str) -> dict | None:
+    """Return cached answer only if its ingest_gen still matches policy_versions.ingest_gen."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT ac.answer
+            FROM answer_cache ac
+            JOIN policy_versions pv ON pv.id = ac.version_id
+            WHERE ac.cache_key = %s
+              AND ac.ingest_gen = pv.ingest_gen
+            """,
+            (cache_key,),
+        )
+        row = cur.fetchone()
+    return row[0] if row else None
+
+
+def write_answer_cache(
+    conn,
+    *,
+    cache_key: str,
+    version_id: int,
+    expected_gen: int,
+    answer_json: str,
+) -> bool:
+    """Store cached answer ONLY if policy_versions.ingest_gen still equals expected_gen.
+
+    Uses `FOR SHARE` so a concurrent re-ingestion holding the exclusive row lock
+    on policy_versions serializes first; if it commits and increments ingest_gen,
+    Postgres re-evaluates the predicate and inserts 0 rows (no stale chunk IDs).
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            WITH locked AS (
+                SELECT id, ingest_gen
+                FROM policy_versions
+                WHERE id = %s
+                  AND ingest_gen = %s
+                FOR SHARE
+            )
+            INSERT INTO answer_cache (cache_key, version_id, ingest_gen, answer)
+            SELECT %s, locked.id, locked.ingest_gen, %s::jsonb
+            FROM locked
+            ON CONFLICT (cache_key) DO UPDATE
+                SET ingest_gen = EXCLUDED.ingest_gen,
+                    answer = EXCLUDED.answer,
+                    created_at = now()
+                WHERE answer_cache.ingest_gen <= EXCLUDED.ingest_gen
+            RETURNING cache_key
+            """,
+            (version_id, expected_gen, cache_key, answer_json),
+        )
+        wrote = cur.fetchone() is not None
+    return wrote
+
+
+def _call_groq(question: str, facts: dict | str | None, date_notes: str, chunks: list[RetrievedChunk]) -> tuple[dict, dict[str, float], dict[str, int]]:
     if not settings.groq_api_key or settings.groq_api_key == "your_groq_api_key_here":
         raise RuntimeError("Set GROQ_API_KEY in .env before calling the LLM (or pass --dry-run).")
 
@@ -203,11 +268,17 @@ def _call_groq(question: str, facts: dict | str | None, date_notes: str, chunks:
             )
             api_ms_total += (time.perf_counter() - t_api) * 1000
             raw = resp.choices[0].message.content or "{}"
+            usage_obj = getattr(resp, "usage", None)
+            token_usage = {
+                "prompt_tokens": int(getattr(usage_obj, "prompt_tokens", 0) or 0),
+                "completion_tokens": int(getattr(usage_obj, "completion_tokens", 0) or 0),
+                "total_tokens": int(getattr(usage_obj, "total_tokens", 0) or 0),
+            }
             return json.loads(raw), {
                 "llm_api": round(api_ms_total, 2),
                 "llm_wait": round(wait_ms_total, 2),
                 "llm_retries": retries,
-            }
+            }, token_usage
         except Exception as exc:
             api_ms_total += (time.perf_counter() - t_api) * 1000
             last_exc = exc
@@ -278,12 +349,10 @@ def ask(
         # Phase 2 answer cache lookup (off by default during Phase 1 unless --use-cache).
         if use_cache and not dry_run:
             t_c = time.perf_counter()
-            with conn.cursor() as cur:
-                cur.execute("SELECT answer FROM answer_cache WHERE cache_key = %s", (cache_key,))
-                cached = cur.fetchone()
-            if cached:
+            cached_payload = read_answer_cache(conn, cache_key)
+            if cached_payload:
                 ms = {"cache": round((time.perf_counter() - t_c) * 1000, 2)}
-                res = AnswerResult(**cached[0]).model_copy(
+                res = AnswerResult(**cached_payload).model_copy(
                     update={"cache_hit": True, "cache_key": cache_key, "ms_by_stage": ms}
                 )
                 _log_query(
@@ -296,6 +365,10 @@ def ask(
                     cache_hit=True,
                 )
                 return res, []
+
+        # Capture ingest_gen BEFORE retrieval/LLM so a concurrent re-ingestion
+        # prevents stale chunk IDs from being written to answer_cache afterwards.
+        start_gen = get_ingest_gen(conn, version_id)
 
         chunks, ms = retrieve(
             conn,
@@ -322,7 +395,7 @@ def ask(
 
         date_notes = _extract_date_notes(facts, chunks)
         t_llm = time.perf_counter()
-        payload, llm_meta = _call_groq(question, facts, date_notes, chunks)
+        payload, llm_meta, token_usage = _call_groq(question, facts, date_notes, chunks)
         ms["llm"] = round((time.perf_counter() - t_llm) * 1000, 2)
         ms.update(llm_meta)
 
@@ -342,19 +415,18 @@ def ask(
             cache_hit=False,
             cache_key=cache_key,
             ms_by_stage=ms,
+            token_usage=token_usage,
             retrieved_chunk_ids=chunk_ids,
         )
 
-        if use_cache:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO answer_cache (cache_key, version_id, answer)
-                    VALUES (%s, %s, %s::jsonb)
-                    ON CONFLICT (cache_key) DO UPDATE SET answer = EXCLUDED.answer, created_at = now()
-                    """,
-                    (cache_key, version_id, result.model_dump_json()),
-                )
+        if use_cache and start_gen is not None:
+            write_answer_cache(
+                conn,
+                cache_key=cache_key,
+                version_id=version_id,
+                expected_gen=start_gen,
+                answer_json=result.model_dump_json(),
+            )
 
         _log_query(
             conn,

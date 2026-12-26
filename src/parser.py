@@ -12,14 +12,18 @@ Usage:
     python -m src.parser preview data/raw/some_policy.pdf
 """
 
+from __future__ import annotations
+
 from collections import Counter
 from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import re
 import sys
+from typing import TYPE_CHECKING
 
-import pymupdf  # PyMuPDF
+if TYPE_CHECKING:
+    import pymupdf  # PyMuPDF
 
 MAX_EMBED_TOKENS = 440
 # Conservative approximation (~1.35 tokens/word or ~4 chars/token) used if tokenizer isn't cached yet
@@ -257,6 +261,8 @@ def parse_pdf_to_chunks(pdf_path: Path) -> tuple[list[ChunkDraft], bool]:
 
     Returns: (chunks, is_scanned)
     """
+    import pymupdf
+
     doc = pymupdf.open(pdf_path)
     total_pages = len(doc)
     if total_pages == 0:
@@ -444,6 +450,8 @@ def parse_pdf_to_chunks(pdf_path: Path) -> tuple[list[ChunkDraft], bool]:
 
 def inspect_pdf(pdf_path: Path, sample_pages: int = 5) -> None:
     """Quick diagnostic: detect scanned PDFs, page counts, and sample heading fonts."""
+    import pymupdf
+
     doc = pymupdf.open(pdf_path)
     total_pages = len(doc)
     char_counts = [len(page.get_text("text").strip()) for page in doc]
