@@ -13,7 +13,8 @@ Every major bug, root cause, fix, and measured metric from building ClauseCheck.
 **Metric before -> after:** n/a (setup)
 **p95 latency before -> after:** n/a
 **What broke and how I fixed it:**
-- *Bug 1:* `docker compose up -d` failed with `open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified`. Root cause: Docker Desktop wasn't running yet. Fixed by starting `Docker Desktop.exe` and waiting for the engine.
+- *Bug 1:* `docker compose up -d` failed with `open //./pipe/dockerDes
+ktopLinuxEngine: The system cannot find the file specified`. Root cause: Docker Desktop wasn't running yet. Fixed by starting `Docker Desktop.exe` and waiting for the engine.
 - *Bug 2:* Only Python `3.13` was installed (`py -0p`). Fixed by installing Python `3.12` and creating `.venv`.
 - *Bug 3:* `python -m src.db migrate\` failed because of a stray trailing backslash. Re-ran without `\`.
 - *Bug 4:* Configured `llama-3.3-70b-versatile` returned `available=False` on this Groq account. Queried `client.models.list()` and pinned live `openai/gpt-oss-120b`; verified JSON mode returns `{"ok":true}`.
