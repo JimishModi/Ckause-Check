@@ -12,13 +12,17 @@ Usage:
     python -m src.embed --batch-size 64
 """
 
+from __future__ import annotations
+
 import sys
 import time
-
-from sentence_transformers import SentenceTransformer
+from typing import TYPE_CHECKING
 
 from src.config import settings
 from src.db import get_conn
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
@@ -28,6 +32,8 @@ _MODEL: SentenceTransformer | None = None
 def get_model() -> SentenceTransformer:
     global _MODEL
     if _MODEL is None:
+        from sentence_transformers import SentenceTransformer
+
         print(f"Loading embedding model: {settings.embed_model} ...")
         _MODEL = SentenceTransformer(settings.embed_model)
         _MODEL.max_seq_length = 512

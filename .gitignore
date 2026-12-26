@@ -17,8 +17,10 @@ data/backups/
 *.dump
 *.sql.gz
 
-# OS / editor
+# OS / editor / local agent tooling
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+.agents/
+.claude/

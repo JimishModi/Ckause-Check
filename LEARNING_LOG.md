@@ -183,3 +183,32 @@ Every major bug, root cause, fix, and measured metric from building ClauseCheck.
 - `h15` (`R@5 = 1.00, MRR = 1.00`): Star Comprehensive OPD table lookup — LLM mis-answered `not_covered` for Rs. 2,000 vs Rs. 2,100 cap (numeric comparison in tables should be checked in code or double-checked by a stronger prompt).
 - `citation_check_rate` (75%): 5/20 quotes had minor PDF spacing/word-wrap differences.
 **Revision question:** Why did `h03` and `h07` fail *even though* retrieval placed the exact exclusion clause at rank #1?
+
+---
+
+## Entry 12: Phase 0 housekeeping — unit tests, lazy import, CI, cold vs cached timing (2026-12-26)
+**What I changed:**
+- Committed the existing `src/ui.py` `sys.path` fix separately (`9d16962`).
+- Added `.agents/` and `.claude/` to `.gitignore`.
+- Moved `SentenceTransformer` import inside `src/embed.py:get_model()` (with `from __future__ import annotations` + `TYPE_CHECKING`) so pure unit tests don't import `torch`.
+- Added `requirements-dev.txt`, `pyproject.toml` (`pythonpath = ["."]`), `.github/workflows/tests.yml` (Python 3.12, `python -m pytest -v`, no LLM key / DB / `torch`), and 4 unit test files in `tests/` (`test_dates.py`, `test_retriever.py`, `test_citations.py`, `test_cache_key.py`).
+- Verified `pytest -v` in a fresh venv with only `requirements-dev.txt` installed, timed one cold vs cached QA call (both models warmed first, pre-existing cache row deleted), and ran retrieval-only dev eval (`dev_phase0_check.json`).
+**Why:** Establish CI-safe regression tests, verify `answer_cache` hit/miss speedup accurately, and prove the lazy import caused zero retrieval drift.
+**Concept, in my own words:** 
+**Data size:** 637 real chunks (5 policy versions), 40 dev questions (35 with `needed_terms`), 16 unit tests.
+**Metric before -> after:**
+- Fresh CI-only venv `pytest -v`: **0 tests -> 16/16 passed in 2.57s** (no `torch`, no DB, no LLM key).
+- Cold vs cached timing (`mode=hybrid_rerank, expand_links=True, use_cache=True`, `version_id=1`, `cache_key=e3af6894b2ccb3f7...`, pre-deleted rows=`0`):
+  - Cold (`cache_hit=False`): **wall `5300.07 ms`** (`embed=225.51`, `vector=28.44`, `fts=12.69`, `rerank=2895.5`, `links=10.52`, `llm=2056.82`), `verdict=not_covered`, `citation_ok=True`.
+  - Cached (`cache_hit=True`): **wall `40.57 ms`** (`cache=3.88 ms`), `verdict=not_covered`, `citation_ok=True` -> **`130.6x` wall speedup**.
+- Retrieval-only dev eval (`dev_phase0_check.json` vs `dev_hr_links_v2.json` and `dev_hr_links_llm_v1.json`):
+  - `R@5`: `0.9714` -> **`0.9714`** (`34/35`, `0/40` metric diffs).
+  - `MRR`: `0.8548` -> **`0.8548`**.
+  - vs `dev_hr_links_llm_v1.json`: **`0/40` metric diffs, `0/40` `top_chunk_id` diffs**.
+  - vs `dev_hr_links_v2.json`: `16/40` `top_chunk_id` diffs (all on `d01..d16`, exact `+10637` sequence ID shift on `version_id=1` after the earlier worker kill test re-inserted rows; `d17..d40` had `0` diffs).
+**p95 latency before -> after:** DB retrieval stage: `18.99 ms` (`dev_hr_links_v2.json`) / `39.03 ms` (`dev_hr_links_llm_v1.json`) -> **`58.07 ms`** (`dev_phase0_check.json`, `p50=12.48 ms`). Cold QA wall `5300.07 ms` -> cached wall **`40.57 ms`** (`cache=3.88 ms`).
+**What broke and how I fixed it:**
+- First `pytest.exe` run in the fresh CI venv hit `ModuleNotFoundError: No module named 'src'` across all 4 test files because running the `pytest` console script doesn't add repo root to `sys.path`. Fixed with `pyproject.toml` (`pythonpath = ["."]`) and switched CI workflow to `python -m pytest -v`. Re-ran: `16/16` passed.
+- Sandbox denied `.git/index.lock` on the separate `src/ui.py` commit; committed outside sandbox (`9d16962`).
+- Note: `git remote -v` is empty, so push + GitHub Actions confirmation are waiting on a GitHub remote URL.
+**Revision question:** Why did the cached run take `40.57 ms` wall-clock when the Postgres `answer_cache` query itself took only `3.88 ms`?
