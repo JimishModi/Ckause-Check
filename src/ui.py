@@ -7,8 +7,15 @@ Run:
 """
 
 from datetime import date
+from pathlib import Path
+import sys
 
 import streamlit as st
+
+# `streamlit run src/ui.py` adds `src/` to sys.path instead of the repo root.
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from src.db import get_conn
 from src.rag import ask
