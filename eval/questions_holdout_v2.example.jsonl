@@ -1,0 +1,1 @@
+{"id": "h2_example", "version_id": 1, "category": "exclusion_trap", "question": "Replace with your own question written directly from the policy PDF.", "facts": {"policy_start": "2025-01-01", "event_date": "2026-06-01"}, "expected_verdict": "covered | not_covered | cant_tell", "needed_terms": [{"all": ["required phrase 1", "required phrase 2"]}]}

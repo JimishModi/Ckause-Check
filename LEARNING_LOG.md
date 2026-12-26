@@ -212,3 +212,36 @@ Every major bug, root cause, fix, and measured metric from building ClauseCheck.
 - Sandbox denied `.git/index.lock` on the separate `src/ui.py` commit; committed outside sandbox (`9d16962`).
 - Note: `git remote -v` is empty, so push + GitHub Actions confirmation are waiting on a GitHub remote URL.
 **Revision question:** Why did the cached run take `40.57 ms` wall-clock when the Postgres `answer_cache` query itself took only `3.88 ms`?
+
+---
+
+## Entry 13: Phase 1 freeze evaluation — merged dev set, latency relabeling, end-to-end baseline (2026-12-26)
+**What I changed:**
+- Left `eval/questions_dev.jsonl` and `eval/questions_holdout.jsonl` untouched.
+- Created `eval/questions_dev_merged.jsonl` (60 rows: `old_dev=40`, `old_holdout=20`), applying only approved corrections:
+  - `h15` question: `'Under Star Comprehensive, is an out-patient consultation (non-dental, non-ophthalmic) up to Rs. 2,000 covered if my Sum Insured is Rs. 10,00,000?'` -> `'Under Star Comprehensive with Sum Insured Rs. 10,00,000, are 7 non-dental, non-ophthalmic OP consultations of Rs. 285 each in one policy period covered?'` (expected stays `covered`; 7x285 = 1,995 <= 2,100 and 285 <= 300).
+  - `d01` (`cant_tell`), `d07` (`covered`), `d19` (`covered`), `d28` (`cant_tell`): tagged `is_informational=True` (preserved `original_expected_verdict`; excluded from corrected verdict accuracy, kept in retrieval).
+  - `d06` `needed_terms`: `[{'all': ['cataract', 'sub limits']}]` -> `[{'all': ['cataract', '40,000']}, {'all': ['excl02', 'cataract']}]`.
+  - `h05` `facts`: `{'policy_start': '2026-01-01', 'event_date': '2026-01-20'}` -> `{'document_received': '2026-01-01', 'event_date': '2026-01-20'}`.
+- Updated `src/rag.py:_extract_date_notes()` to accept `document_received` (alongside `policy_start`) and scan `condition` chunks (for free-look clauses).
+- Created empty 20-row `eval/questions_holdout_v2.jsonl` + separate dummy `eval/questions_holdout_v2.example.jsonl`.
+- Updated `src/eval.py` to support `dev_merged` / `holdout_v2`, explicitly label DB retrieval (`vector+fts+links; excl. embed, rerank, llm`), measure end-to-end latency (`embed -> llm`) + per-stage p50/p95, report `old_dev` and `old_holdout` subsets separately with counts, and report both original-label and corrected verdict accuracy.
+- Ran `pytest -v` in fresh CI-only venv (`16/16` passed in `1.20s`) and ran `phase1_baseline --with-llm` on `dev_merged` (`eval/results/dev_merged_phase1_baseline.json`).
+**Why:** Freeze a clean, honest 60-question dev baseline before Phase 2 quality fixes, expose true end-to-end latency instead of DB-only timing, and keep an empty holdout_v2 file for blind scoring at the end.
+**Concept, in my own words:** 
+**Data size:** 637 real chunks (5 policy versions), 60 merged dev questions (`old_dev=40`, `old_holdout=20`, `retrieval_scored=52`).
+**Metric before -> after (`phase1_baseline`, `commit=65215c4`):**
+- **OVERALL (n=60, retrieval_scored=52):** `R@5=0.9519`, `MRR=0.8606`, verdict (original)=`0.7333 (44/60)`, verdict (corrected, excl. info=4)=`0.7857 (44/56)`, abstention=`0.7778 (14/18)`, citation_check=`0.8500 (51/60)`.
+- **SUBSET `old_dev` (n=40, retrieval_scored=35):** `R@5=0.9857`, `MRR=0.8833`, verdict (original)=`0.7250 (29/40)`, verdict (corrected, excl. info=4)=`0.8056 (29/36)`, abstention=`0.7500 (9/12)`, citation_check=`0.8500 (34/40)`.
+- **SUBSET `old_holdout` (n=20, retrieval_scored=17):** `R@5=0.8824`, `MRR=0.8137`, verdict (original & corrected, excl. info=0)=`0.7500 (15/20)`, abstention=`0.8333 (5/6)`, citation_check=`0.8500 (17/20)`.
+- Spot checks: `h15` (`7 x Rs.285`) = `covered/covered`; `h05` (`document_received`) = `covered/covered`; `d06` = `R@5=0.50` (found sub-limit `40,000`, missed `Excl02` cataract waiting period).
+**p95 latency (`phase1_baseline`, overall):**
+- DB retrieval only (`vector+fts+links; excl. embed, rerank, llm`): **`p50=24.67 ms / p95=45.30 ms`**.
+- End-to-end (`embed -> llm`): **`p50=18,734.24 ms / p95=26,174.71 ms`**.
+- Stage p50/p95 (ms): `embed=1778.94/2205.43`, `vector=10.74/21.45`, `fts=7.04/20.94`, `rerank=11946.96/14394.63`, `links=3.88/10.96`, `llm=6393.25/18643.46`.
+**What broke and how I fixed it:**
+- Hand-checking `h15` caught the Rs. 300 per-consultation cap row inside the Star Comprehensive OPD table, making the old wording ambiguous; fixed wording in `questions_dev_merged.jsonl`.
+- Hand-checking `h03` caught a real parser bug: HDFC clause `3.3` (Domiciliary/OPD exclusion) was tagged `section=benefit` with heading `"part of hospitalization claim or day care procedure (Code- Excl14)"` (deferred to Phase 2).
+- `d07` (`section=other`, bad heading) and `h18` (`section=other`, bad heading) also spotted for Phase 2.
+- Measuring end-to-end latency exposed `rerank` spiking from `~3.1s` (first half) to `~13.2s` (second half) on CPU, plus Groq `llm` latency averaging `6–10s` under free-tier throttling.
+**Revision question:** Why did `old_dev` `d06` drop from `R@5=1.00` to `0.50` without changing any retrieval code?

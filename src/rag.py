@@ -121,10 +121,11 @@ def compute_cache_key(
 
 
 def _extract_date_notes(facts: dict | str | None, chunks: list[RetrievedChunk]) -> str:
-    """Run deterministic waiting-period checks when `policy_start` & `event_date` are provided."""
+    """Run deterministic date-window checks when `policy_start` or `document_received` & `event_date` are provided."""
     if not facts or not isinstance(facts, dict):
         return ""
-    start_s = facts.get("policy_start")
+    start_key = "document_received" if facts.get("document_received") else "policy_start"
+    start_s = facts.get(start_key)
     event_s = facts.get("event_date") or facts.get("as_of_date")
     if not start_s or not event_s:
         return ""
@@ -134,11 +135,11 @@ def _extract_date_notes(facts: dict | str | None, chunks: list[RetrievedChunk]) 
     except ValueError:
         return ""
 
-    # Scan retrieved waiting-period clauses for explicit month/day durations.
+    # Scan retrieved clauses for explicit month/day durations.
     notes: list[str] = []
     seen_durations: set[tuple[str, int]] = set()
     for c in chunks:
-        if c.section_type not in ("waiting_period", "benefit", "exclusion"):
+        if c.section_type not in ("waiting_period", "benefit", "exclusion", "condition"):
             continue
         for m in re.finditer(r"\b(\d{1,2})\s*(months?|days?)\b", c.text, re.IGNORECASE):
             val = int(m.group(1))
@@ -153,7 +154,7 @@ def _extract_date_notes(facts: dict | str | None, chunks: list[RetrievedChunk]) 
                 else check_waiting_period(p_start, ev_date, waiting_months=val)
             )
             notes.append(
-                f"- {val} {key[0]} waiting period (from {p_start} to {ev_date}, elapsed={chk.elapsed_days}d): "
+                f"- {val} {key[0]} window (from {start_key}={p_start} to {ev_date}, elapsed={chk.elapsed_days}d): "
                 f"clearance_date={chk.clearance_date}, cleared={chk.cleared}, remaining_days={chk.remaining_days}"
             )
     return "\n".join(notes)
