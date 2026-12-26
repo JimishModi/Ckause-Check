@@ -25,6 +25,8 @@ from src.config import settings
 from src.dates import check_waiting_period
 from src.db import get_conn
 
+LLM_TEMPERATURE = 0.0
+
 SYSTEM_PROMPT = """You are ClauseCheck, a cautious health insurance policy wording analyst.
 Rules:
 1. Answer ONLY from the provided retrieved clauses and any pre-computed DATE CHECK results.
@@ -171,7 +173,7 @@ def _format_context(chunks: list[RetrievedChunk]) -> str:
     return "\n\n---\n\n".join(blocks)
 
 
-def _call_groq(question: str, facts: dict | str | None, date_notes: str, chunks: list[RetrievedChunk]) -> dict:
+def _call_groq(question: str, facts: dict | str | None, date_notes: str, chunks: list[RetrievedChunk]) -> tuple[dict, dict[str, float]]:
     if not settings.groq_api_key or settings.groq_api_key == "your_groq_api_key_here":
         raise RuntimeError("Set GROQ_API_KEY in .env before calling the LLM (or pass --dry-run).")
 
@@ -184,23 +186,36 @@ def _call_groq(question: str, facts: dict | str | None, date_notes: str, chunks:
         f"RETRIEVED CLAUSES:\n{_format_context(chunks)}"
     )
     last_exc: Exception | None = None
+    api_ms_total = 0.0
+    wait_ms_total = 0.0
+    retries = 0
     for attempt in range(4):
+        t_api = time.perf_counter()
         try:
             resp = client.chat.completions.create(
                 model=settings.groq_model,
-                temperature=0.0,
+                temperature=LLM_TEMPERATURE,
                 response_format={"type": "json_object"},
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": user_msg},
                 ],
             )
+            api_ms_total += (time.perf_counter() - t_api) * 1000
             raw = resp.choices[0].message.content or "{}"
-            return json.loads(raw)
+            return json.loads(raw), {
+                "llm_api": round(api_ms_total, 2),
+                "llm_wait": round(wait_ms_total, 2),
+                "llm_retries": retries,
+            }
         except Exception as exc:
+            api_ms_total += (time.perf_counter() - t_api) * 1000
             last_exc = exc
             if "429" in str(exc) or "rate_limit" in str(exc).lower():
-                time.sleep(2 ** (attempt + 1))
+                retries += 1
+                sleep_s = 2 ** (attempt + 1)
+                wait_ms_total += sleep_s * 1000
+                time.sleep(sleep_s)
                 continue
             raise
     raise last_exc  # type: ignore[misc]
@@ -307,8 +322,9 @@ def ask(
 
         date_notes = _extract_date_notes(facts, chunks)
         t_llm = time.perf_counter()
-        payload = _call_groq(question, facts, date_notes, chunks)
+        payload, llm_meta = _call_groq(question, facts, date_notes, chunks)
         ms["llm"] = round((time.perf_counter() - t_llm) * 1000, 2)
+        ms.update(llm_meta)
 
         raw_citations = [Citation(**c) for c in payload.get("citations", [])]
         verified_cits, all_ok = verify_citations(raw_citations, chunks)

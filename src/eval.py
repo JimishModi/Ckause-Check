@@ -44,6 +44,19 @@ def _git_commit() -> str:
         return "uncommitted"
 
 
+def _git_dirty() -> bool:
+    try:
+        out = subprocess.check_output(
+            ["git", "status", "--porcelain"],
+            cwd=ROOT_DIR,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        return bool(out)
+    except Exception:
+        return True
+
+
 def _chunk_matches_spec(chunk: RetrievedChunk, spec: dict) -> bool:
     hay = f"{chunk.clause_no or ''} {chunk.heading_path} {chunk.text}".lower()
     if "page" in spec and not (chunk.page_start <= spec["page"] <= chunk.page_end):
@@ -102,12 +115,15 @@ def _aggregate(rows: list[dict], *, with_llm: bool) -> dict:
     e2e_ms = [r["e2e_ms"] for r in rows if r["e2e_ms"] is not None]
 
     # Per-stage latency summary
-    stage_names = ("embed", "vector", "fts", "rerank", "links", "llm")
+    stage_names = ("embed", "vector", "fts", "rerank", "links", "llm", "llm_api", "llm_wait")
     stage_stats = {}
     for s in stage_names:
         vals = [r["ms_by_stage"][s] for r in rows if s in r.get("ms_by_stage", {})]
         if vals:
             stage_stats[s] = {"p50_ms": _percentile(vals, 50), "p95_ms": _percentile(vals, 95)}
+    retry_vals = [r["ms_by_stage"].get("llm_retries", 0) for r in rows if "llm_retries" in r.get("ms_by_stage", {})]
+    if retry_vals:
+        stage_stats["llm_retries_total"] = int(sum(retry_vals))
 
     out = {
         "n_questions": len(rows),
@@ -203,6 +219,7 @@ def run_eval(
                 db_ret_ms = sum(v for k, v in ms.items() if k in ("vector", "fts", "links"))
                 pred_verdict = ans.verdict
                 cit_ok = ans.citation_check_passed
+                cits_dump = [c.model_dump() for c in ans.citations]
             else:
                 t_start = time.perf_counter()
                 te = time.perf_counter()
@@ -224,6 +241,7 @@ def run_eval(
                 db_ret_ms = sum(v for k, v in ms.items() if k in ("vector", "fts", "links"))
                 pred_verdict = None
                 cit_ok = None
+                cits_dump = None
 
             rec, rr = score_retrieval(chunks, q)
             row = {
@@ -240,6 +258,7 @@ def run_eval(
                 "expected_verdict": q.get("expected_verdict"),
                 "predicted_verdict": pred_verdict,
                 "citation_check_passed": cit_ok,
+                "citations": cits_dump,
                 "top_chunk_ids": [c.id for c in chunks],
             }
             details.append(row)
@@ -262,12 +281,16 @@ def run_eval(
         for name in subset_names
     }
 
+    from src.rag import LLM_TEMPERATURE
+
     summary = {
         "tag": tag,
         "split": split,
         "mode": mode,
         "expand_links": expand_links,
+        "temperature": LLM_TEMPERATURE if with_llm else None,
         "commit": _git_commit(),
+        "git_dirty": _git_dirty(),
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "top_k": top_k,
         "with_llm": with_llm,
@@ -288,7 +311,10 @@ def run_eval(
         print(f"  DB retrieval p50/p95 (v+f+links):   {s['db_retrieval_p50_ms']} / {s['db_retrieval_p95_ms']} ms")
         print(f"  End-to-end p50/p95 (embed->llm):    {s['e2e_p50_ms']} / {s['e2e_p95_ms']} ms")
         if s["stage_p50_p95_ms"]:
-            parts = ", ".join(f"{k}={v['p50_ms']}/{v['p95_ms']}" for k, v in s["stage_p50_p95_ms"].items())
+            parts = ", ".join(
+                f"{k}={v['p50_ms']}/{v['p95_ms']}" if isinstance(v, dict) else f"{k}={v}"
+                for k, v in s["stage_p50_p95_ms"].items()
+            )
             print(f"  Stages p50/p95 (ms):                {parts}")
         if with_llm:
             print(f"  verdict (original labels):          {s['verdict_original']} ({s['verdict_original_count']})")

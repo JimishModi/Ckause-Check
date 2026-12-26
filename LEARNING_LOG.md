@@ -245,3 +245,33 @@ Every major bug, root cause, fix, and measured metric from building ClauseCheck.
 - `d07` (`section=other`, bad heading) and `h18` (`section=other`, bad heading) also spotted for Phase 2.
 - Measuring end-to-end latency exposed `rerank` spiking from `~3.1s` (first half) to `~13.2s` (second half) on CPU, plus Groq `llm` latency averaging `6–10s` under free-tier throttling.
 **Revision question:** Why did `old_dev` `d06` drop from `R@5=1.00` to `0.50` without changing any retrieval code?
+
+---
+
+## Entry 14: Pre-Phase-2 diagnostics — nondeterminism, citation failures, RAM OOM & Groq TPD limit (2026-12-26)
+**What I changed:**
+- Marked 10 approved rows `is_informational=True` in `eval/questions_dev_merged.jsonl` only (`d08, d12, d15, d16, d17, d18, d23, d24, d33, d37`; total informational = `14/60`).
+- Added pure observability only (zero prompt or retrieval changes): `LLM_TEMPERATURE = 0.0`, `llm_api` / `llm_wait` / `llm_retries` in `src/rag.py`; `git_dirty`, `temperature`, full `citations` list, and `llm_api`/`llm_wait` stats in `src/eval.py`.
+- Audited old-holdout verdict flips (`holdout_final_holdout.json` vs `dev_merged_phase1_baseline.json`), power/RAM status, `phase1_baseline` citation failure IDs, and attempted two identical-code LLM evals (`diag_run1`, `diag_run2`).
+**Why:** Separate true system errors from hosted-LLM nondeterminism, RAM/thread contention, Groq throttling, and quote-check formatting before touching prompts or retrieval in Phase 2.
+**Concept, in my own words:** 
+**Data size:** 637 real chunks (5 policy versions), 60 merged dev questions (`14` informational), `d01..d19` (`n=19`) completed in `diag_run1` before Groq TPD hit.
+**Metric before -> after:**
+- Old-holdout flips (`holdout_final_holdout` -> `phase1_baseline`): **`4/20`**:
+  - `h03` (`covered -> cant_tell`), `h10` (`not_covered -> cant_tell`), `h20` (`cant_tell -> covered`): **identical `top_chunk_ids` and identical empty `date_notes`** -> pure LLM nondeterminism at `temperature=0.0`.
+  - `h15` (`not_covered -> covered`): `top_chunk_ids` changed because question wording was intentionally corrected.
+- `diag_run1` (`d01..d19` completed before TPD limit) vs `phase1_baseline`: **`3/19` verdict flips** at `temperature=0.0`:
+  - `d07` (`cant_tell -> covered`), `d12` (`covered -> cant_tell`), `d19` (`cant_tell -> covered`) — all 3 informational; **`0/11`** non-informational rows flipped in `d01..d19`.
+  - `diag_run2` NOT run (blocked by Groq 200k TPD limit).
+- `phase1_baseline` citation failures (`9/60`): `d12, d27, d29, d31, d32, d37, h06, h12, h13` — `5/9` were `cant_tell` (`unanswerable`/`missing_facts`: `d27, d31, d32, h06, h12`), `4/9` were `covered`/`not_covered` (`d12, d29, d37, h13`). **Honest limit:** `dev_merged_phase1_baseline.json` stored only booleans, not quote text, so exact sub-classification (`formatting` / `altered_words` / `wrong_chunk_id` / `no_citation`) could not be reconstructed for those 9 rows. Full `citations` text is now persisted in `src/eval.py` for all future runs.
+**p95 latency (`d01..d19`, `n=19`, `BatteryStatus=2` AC plugged in, `1.41 GB` free RAM, `OMP_NUM_THREADS=2`, `MKL_NUM_THREADS=2`):**
+- `embed`: `p50=40.51 / p95=91.37 ms` (down from `1778.94 / 2205.43 ms` in `phase1_baseline`).
+- `vector`: `p50=7.19 / p95=32.21 ms` | `fts`: `p50=5.33 / p95=16.60 ms` | `links`: `p50=3.20 / p95=6.68 ms`.
+- `rerank`: **`p50=2902.10 / p95=3283.69 ms`** (range `2125.91–3454.98 ms`; down from `11946.96 / 14394.63 ms` contention spike!).
+- `llm_api`: **`p50=10646.04 / p95=15276.40 ms`** (range `894.98–17539.17 ms` — `d01..d04` were `0.89–1.45s`, then jumped to `6.27–17.54s`!).
+- `llm_wait` (429 backoff sleep): **`0.00 / 0.00 ms`** (`retries=0` on all `19/19` calls) -> proves the `10–17s` LLM delay is server-side Groq latency, not client retry sleep.
+**What broke and how I fixed it:**
+- First `diag_run1` attempt crashed in `reranker.predict()` with `RuntimeError: DefaultCPUAllocator: not enough memory: you tried to allocate 60672000 bytes` (`1.18–1.41 GB` free out of `15.64 GB`; `Memory Compression` `2.6–3.3 GB` + Chrome tabs + IDE + WSL). Running with `OMP_NUM_THREADS=2` and `MKL_NUM_THREADS=2` avoided the OOM without touching `src/retriever.py`.
+- Second `diag_run1` attempt aborted cleanly at `d20` on Groq free-tier **Tokens Per Day (TPD)** limit: `Limit 200000, Used 198108, Requested 2915` (`~2.9k` tokens/question, so 1 full 60-question run uses `~175k` tokens). Needs a quota reset (or smaller subset / approved second model) to finish both full 60-question repeat runs.
+- Note: `src/eval.py` now records `"git_dirty": bool` alongside `"commit"` and `"temperature"`.
+**Revision question:** Why did `rerank` stay flat at `~2.9–3.3s` with `OMP_NUM_THREADS=2` while `llm_api` jumped 10x from `d01..d04` to `d05..d19` despite `llm_wait=0`?
